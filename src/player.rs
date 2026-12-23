@@ -17,7 +17,7 @@ use rodio::Source;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::t;
-use crate::theme::{self, BLUE, BLUE_LIGHT, CYAN, DIM, LINE, MAGENTA, TEXT, YELLOW, YELLOW_SOFT};
+use crate::theme::{self, BLUE, BLUE_LIGHT, FAINT, LINE, MUTED, TEXT};
 use crate::tf;
 
 pub const BANDS: [f32; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
@@ -769,17 +769,15 @@ impl AudioPlayer {
     }
 
     fn now_playing(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
-        ui.spacing_mut().item_spacing = vec2(12.0, 2.0);
-        // cover: a gradient tile with a note and small live bars
+        ui.spacing_mut().item_spacing = vec2(theme::SP12, 2.0);
+        // cover: a gradient tile with the donkey and small live bars
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(104.0), Sense::hover());
         let p = ui.painter().clone();
         let mut mesh = egui::Mesh::default();
-        let top = Color32::from_rgb(0x1F, 0x4E, 0x9A);
-        let bottom = Color32::from_rgb(0x0B, 0x16, 0x30);
-        mesh.colored_vertex(rect.left_top(), top);
-        mesh.colored_vertex(rect.right_top(), Color32::from_rgb(0x2C, 0x3F, 0x8A));
-        mesh.colored_vertex(rect.right_bottom(), bottom);
-        mesh.colored_vertex(rect.left_bottom(), bottom);
+        mesh.colored_vertex(rect.left_top(), theme::COVER_TOP);
+        mesh.colored_vertex(rect.right_top(), theme::COVER_SIDE);
+        mesh.colored_vertex(rect.right_bottom(), theme::COVER_BOTTOM);
+        mesh.colored_vertex(rect.left_bottom(), theme::COVER_BOTTOM);
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         p.add(egui::Shape::mesh(mesh));
@@ -788,34 +786,35 @@ impl AudioPlayer {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             p.image(cover.id(), rect, uv, Color32::WHITE);
             let strip = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 34.0), rect.max);
-            p.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 }, Color32::from_black_alpha(150));
+            p.rect_filled(strip, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, Color32::from_black_alpha(150));
         } else {
-            let note_c = if self.track.is_some() { YELLOW } else { DIM };
-            p.text(rect.center() - vec2(0.0, 10.0), egui::Align2::CENTER_CENTER, "🎵", FontId::proportional(40.0), note_c);
+            let note_c = if self.track.is_some() { TEXT } else { FAINT };
+            theme::paint_icon(&p, Rect::from_center_size(rect.center() - vec2(0.0, 10.0), Vec2::splat(40.0)), theme::Icon::Music, note_c);
         }
-        p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, BLUE_LIGHT.gamma_multiply(0.5)), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
         let bw = (rect.width() - 20.0) / 10.0;
         for i in 0..10 {
             let lv = self.shown[i].max(0.04);
             let x = rect.left() + 10.0 + i as f32 * bw;
             let bh = 22.0 * lv;
             let r = Rect::from_min_max(pos2(x + 1.0, rect.bottom() - 8.0 - bh), pos2(x + bw - 1.0, rect.bottom() - 8.0));
-            p.rect_filled(r, 1.0, if i % 2 == 0 { YELLOW.gamma_multiply(0.85) } else { CYAN.gamma_multiply(0.85) });
+            p.rect_filled(r, 1.0, BLUE_LIGHT.gamma_multiply(0.9));
         }
 
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width());
-            ui.add_space(6.0);
+            ui.add_space(theme::SP4);
             let (state, c) = if self.is_playing() {
                 (t("●  JETZT LÄUFT", "●  NOW PLAYING"), theme::GREEN)
             } else if self.track.is_some() && !self.stopped {
-                (t("●  PAUSIERT", "●  PAUSED"), YELLOW)
+                (t("●  PAUSIERT", "●  PAUSED"), MUTED)
             } else if self.track.is_some() {
-                (t("●  GESTOPPT", "●  STOPPED"), DIM)
+                (t("●  GESTOPPT", "●  STOPPED"), FAINT)
             } else {
-                ("●  PLAYER", DIM)
+                ("●  PLAYER", FAINT)
             };
-            ui.label(RichText::new(state).size(11.0).strong().color(c));
+            ui.label(RichText::new(state).font(theme::bold_font(11.0)).color(c));
+            ui.add_space(2.0);
             match &self.track {
                 Some(tr) => {
                     let title = if tr.title.is_empty() {
@@ -824,7 +823,7 @@ impl AudioPlayer {
                         tr.title.clone()
                     };
                     let r = ui
-                        .add(egui::Label::new(RichText::new(title).size(17.0).strong().color(YELLOW)).truncate().sense(Sense::click()))
+                        .add(egui::Label::new(RichText::new(title).font(theme::bold_font(17.0)).color(TEXT)).truncate().sense(Sense::click()))
                         .on_hover_text(t("In der Liste zeigen", "Show in the list"));
                     if r.clicked() {
                         cmds.push(Cmd::ShowInList);
@@ -832,7 +831,7 @@ impl AudioPlayer {
                     let artist = if tr.artist.is_empty() { t("Unbekannter Interpret", "Unknown artist").to_string() } else { tr.artist.clone() };
                     ui.add(egui::Label::new(RichText::new(artist).size(14.0).color(TEXT)).truncate());
                     if !tr.album.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&tr.album).size(13.0).color(YELLOW_SOFT)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&tr.album).size(13.0).color(MUTED)).truncate());
                     }
                     let mut tech = tr.ext.to_uppercase();
                     if let Some(b) = tr.bitrate {
@@ -841,31 +840,35 @@ impl AudioPlayer {
                     if !self.queue.is_empty() {
                         tech.push_str(&tf!(" · Titel {} / {}", " · track {} / {}", self.queue_pos + 1, self.queue.len()));
                     }
-                    ui.add(egui::Label::new(RichText::new(tech).monospace().size(11.5).color(DIM)).truncate());
+                    ui.add(egui::Label::new(RichText::new(tech).monospace().size(11.5).color(FAINT)).truncate());
                 }
                 None => {
-                    ui.label(RichText::new(t("Nichts in Wiedergabe", "Nothing playing")).size(17.0).strong().color(TEXT));
+                    ui.label(RichText::new(t("Nichts in Wiedergabe", "Nothing playing")).font(theme::bold_font(17.0)).color(TEXT));
                     ui.add(
                         egui::Label::new(
                             RichText::new(t(
-                                "Doppelklick auf einen Song in der Liste – oder den gelben Knopf bzw. die Leertaste drücken, um die Auswahl abzuspielen.",
-                                "Double-click a song in the list – or press the yellow button or the space bar to play the selection.",
+                                "Doppelklick auf einen Song in der Liste – oder den blauen Knopf bzw. die Leertaste drücken, um die Auswahl abzuspielen.",
+                                "Double-click a song in the list – or press the blue button or the space bar to play the selection.",
                             ))
-                            .size(12.0)
-                            .color(DIM),
+                            .size(12.5)
+                            .color(MUTED),
                         )
                         .wrap(),
                     );
                 }
             }
             if let Some(e) = &self.error {
-                ui.add(egui::Label::new(RichText::new(format!("⚠ {e}")).size(11.5).color(theme::RED)).truncate());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = theme::SP4;
+                    theme::icon(ui, theme::Icon::Warn, theme::RED);
+                    ui.add(egui::Label::new(RichText::new(e).size(12.0).color(theme::RED)).truncate());
+                });
             }
         });
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
-        ui.add_space(8.0);
+        ui.add_space(theme::SP8);
         // transport buttons, centred
         let bw = 34.0;
         let big = 50.0;
@@ -873,16 +876,16 @@ impl AudioPlayer {
         ui.allocate_ui_with_layout(vec2(row_w, big), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let s = &mut self.settings;
-            if icon_button(ui, Icon::Shuffle, bw, s.shuffle, YELLOW)
+            if icon_button(ui, Icon::Shuffle, bw, s.shuffle)
                 .on_hover_text(if s.shuffle { t("Zufällige Reihenfolge: an", "Shuffle: on") } else { t("Zufällige Reihenfolge: aus", "Shuffle: off") })
                 .clicked()
             {
                 s.shuffle = !s.shuffle;
             }
-            if icon_button(ui, Icon::Prev, bw, false, YELLOW).on_hover_text(t("Zurück", "Previous")).clicked() {
+            if icon_button(ui, Icon::Prev, bw, false).on_hover_text(t("Zurück", "Previous")).clicked() {
                 cmds.push(Cmd::Prev);
             }
-            if icon_button(ui, Icon::Stop, bw, false, YELLOW).on_hover_text(t("Stopp", "Stop")).clicked() {
+            if icon_button(ui, Icon::Stop, bw, false).on_hover_text(t("Stopp", "Stop")).clicked() {
                 self.stop();
             }
             let playing = self.is_playing();
@@ -892,7 +895,7 @@ impl AudioPlayer {
             {
                 cmds.push(Cmd::PlayPause);
             }
-            if icon_button(ui, Icon::Next, bw, false, YELLOW).on_hover_text(t("Weiter", "Next")).clicked() {
+            if icon_button(ui, Icon::Next, bw, false).on_hover_text(t("Weiter", "Next")).clicked() {
                 cmds.push(Cmd::Next);
             }
             let s = &mut self.settings;
@@ -901,7 +904,7 @@ impl AudioPlayer {
                 Repeat::All => (Icon::Repeat, true, t("Wiederholen: ganze Liste", "Repeat: whole list")),
                 Repeat::One => (Icon::RepeatOne, true, t("Wiederholen: diesen Titel", "Repeat: this track")),
             };
-            if icon_button(ui, icon, bw, on, YELLOW).on_hover_text(tip).clicked() {
+            if icon_button(ui, icon, bw, on).on_hover_text(tip).clicked() {
                 s.repeat = match s.repeat {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
@@ -909,11 +912,11 @@ impl AudioPlayer {
                 };
             }
             let eq_on = s.show_eq;
-            if icon_button(ui, Icon::Eq, bw, eq_on, CYAN).on_hover_text(t("Equalizer zeigen/verbergen", "Show/hide equalizer")).clicked() {
+            if icon_button(ui, Icon::Eq, bw, eq_on).on_hover_text(t("Equalizer zeigen/verbergen", "Show/hide equalizer")).clicked() {
                 s.show_eq = !s.show_eq;
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(theme::SP8);
 
         // seek bar with times
         let pos = self.position();
@@ -924,7 +927,7 @@ impl AudioPlayer {
                 (Some(f), Some(d)) => d.mul_f32(f),
                 _ => pos,
             };
-            ui.add_sized([48.0, 18.0], egui::Label::new(RichText::new(fmt_time(shown_pos)).monospace().size(12.5).color(YELLOW_SOFT)));
+            ui.add_sized([48.0, 18.0], egui::Label::new(RichText::new(fmt_time(shown_pos)).monospace().size(12.5).color(TEXT)));
             let bar_w = (ui.available_width() - 56.0).max(60.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(bar_w, 18.0), Sense::click_and_drag());
             let frac = match dur {
@@ -946,28 +949,31 @@ impl AudioPlayer {
             let shown_frac = self.seek_drag.unwrap_or(frac);
             let p = ui.painter().clone();
             let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 6.0));
-            p.rect_filled(track, 3.0, Color32::from_rgb(0x2A, 0x2D, 0x33));
+            p.rect_filled(track, 3.0, theme::INPUT);
+            p.rect_stroke(track, 3.0, Stroke::new(1.0, LINE), egui::StrokeKind::Outside);
             let mut fill = track;
             fill.set_right(track.left() + track.width() * shown_frac);
-            p.rect_filled(fill, 3.0, BLUE);
+            if fill.width() > 0.5 {
+                p.rect_filled(fill, 3.0, BLUE);
+            }
             if seekable {
                 if let (Some(hf), Some(d)) = (hover_frac, dur) {
                     if resp.hovered() && self.seek_drag.is_none() {
                         let x = rect.left() + rect.width() * hf;
-                        p.line_segment([pos2(x, track.top() - 2.0), pos2(x, track.bottom() + 2.0)], Stroke::new(1.0, YELLOW_SOFT));
+                        p.line_segment([pos2(x, track.top() - 3.0), pos2(x, track.bottom() + 3.0)], Stroke::new(1.0, MUTED));
                         resp.clone().on_hover_text_at_pointer(fmt_time(d.mul_f32(hf)));
                     }
                 }
                 let knob = pos2(track.left() + track.width() * shown_frac, track.center().y);
                 let r = if resp.hovered() || resp.dragged() { 7.5 } else { 6.0 };
-                p.circle(knob, r, YELLOW, Stroke::new(1.5, theme::BG));
+                p.circle(knob, r, TEXT, Stroke::new(2.0, BLUE));
             }
             ui.add_sized(
                 [48.0, 18.0],
-                egui::Label::new(RichText::new(dur.map(fmt_time).unwrap_or_else(|| "–:––".into())).monospace().size(12.5).color(DIM)),
+                egui::Label::new(RichText::new(dur.map(fmt_time).unwrap_or_else(|| "–:––".into())).monospace().size(12.5).color(MUTED)),
             );
         });
-        ui.add_space(4.0);
+        ui.add_space(theme::SP4);
 
         // volume and level meter
         ui.allocate_ui_with_layout(vec2(300.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -975,7 +981,7 @@ impl AudioPlayer {
             let s = &mut self.settings;
             let icon = if s.muted || s.volume <= 0.001 { Icon::Mute } else { Icon::Speaker };
             let mut changed = false;
-            if icon_button(ui, icon, 24.0, false, YELLOW).on_hover_text(if s.muted { t("Ton an", "Unmute") } else { t("Stumm", "Mute") }).clicked() {
+            if icon_button(ui, icon, 24.0, false).on_hover_text(if s.muted { t("Ton an", "Unmute") } else { t("Stumm", "Mute") }).clicked() {
                 s.muted = !s.muted;
                 changed = true;
             }
@@ -995,23 +1001,27 @@ impl AudioPlayer {
             }
             let p = ui.painter().clone();
             let track = Rect::from_center_size(rect.center(), vec2(rect.width(), 5.0));
-            p.rect_filled(track, 2.5, Color32::from_rgb(0x2A, 0x2D, 0x33));
+            p.rect_filled(track, 2.5, theme::INPUT);
+            p.rect_stroke(track, 2.5, Stroke::new(1.0, LINE), egui::StrokeKind::Outside);
             let v = if s.muted { 0.0 } else { s.volume };
             let mut fill = track;
             fill.set_right(track.left() + track.width() * v);
-            p.rect_filled(fill, 2.5, if s.muted { DIM } else { CYAN });
+            if fill.width() > 0.5 {
+                p.rect_filled(fill, 2.5, if s.muted { FAINT } else { BLUE_LIGHT });
+            }
             p.circle(pos2(fill.right(), track.center().y), 5.0, TEXT, Stroke::NONE);
-            ui.label(RichText::new(format!("{:>3} %", (v * 100.0).round() as i32)).monospace().size(12.0).color(DIM));
+            ui.label(RichText::new(format!("{:>3} %", (v * 100.0).round() as i32)).monospace().size(12.0).color(MUTED));
             // stereo level
             let (mr, _) = ui.allocate_exact_size(vec2(64.0, 12.0), Sense::hover());
             for c in 0..2 {
                 let y = mr.top() + c as f32 * 7.0;
                 let bar = Rect::from_min_size(pos2(mr.left(), y), vec2(mr.width(), 5.0));
-                p.rect_filled(bar, 1.0, Color32::from_rgb(0x22, 0x25, 0x2B));
+                p.rect_filled(bar, 1.0, theme::INPUT);
                 let lv = self.shown_peak[c].clamp(0.0, 1.0);
                 let mut f = bar;
                 f.set_right(bar.left() + bar.width() * lv);
-                let col = if lv > 0.97 { theme::RED } else if lv > 0.8 { YELLOW } else { theme::GREEN };
+                // red only when it clips
+                let col = if lv > 0.97 { theme::RED } else { theme::GREEN };
                 p.rect_filled(f, 1.0, col);
             }
             if changed {
@@ -1023,13 +1033,17 @@ impl AudioPlayer {
     fn equalizer(&mut self, ui: &mut egui::Ui) {
         // header row
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Equalizer").strong().color(theme::BLUE_LIGHT));
+            let bar = Rect::from_min_size(ui.cursor().min + vec2(0.0, 8.0), vec2(3.0, 16.0));
+            ui.painter().rect_filled(bar, 1.5, BLUE);
+            ui.add_space(3.0 + theme::SP4);
+            ui.label(RichText::new("Equalizer").font(theme::bold_font(15.0)).color(BLUE_LIGHT));
             let mut on = self.eq.enabled();
             if ui.checkbox(&mut on, t("an", "on")).on_hover_text(t("Equalizer ein-/ausschalten", "Turn the equalizer on/off")).changed() {
                 self.eq.set_enabled(on);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("↺").on_hover_text(t("Alles auf 0 dB", "Everything to 0 dB")).clicked() {
+                ui.spacing_mut().item_spacing.x = theme::SP4;
+                if ui.add(theme::icon_button(theme::Icon::Reset)).on_hover_text(t("Alles auf 0 dB", "Everything to 0 dB")).clicked() {
                     self.apply_preset(0);
                 }
                 let name = match self.settings.preset {
@@ -1055,16 +1069,19 @@ impl AudioPlayer {
         let area = Rect::from_min_max(pos2(rect.left() + pre_w + 6.0, rect.top() + 2.0), pos2(rect.right() - 26.0, rect.bottom() - label_h));
         let pre_area = Rect::from_min_max(pos2(rect.left(), area.top()), pos2(rect.left() + pre_w, area.bottom()));
         let p = ui.painter().clone();
-        p.rect_filled(area.expand(2.0), 4.0, theme::INPUT);
-        p.rect_filled(pre_area.expand(2.0), 4.0, theme::INPUT);
+        for a in [area, pre_area] {
+            p.rect_filled(a.expand(2.0), 6.0, theme::INPUT);
+            p.rect_stroke(a.expand(2.0), 6.0, Stroke::new(1.0, LINE), egui::StrokeKind::Outside);
+        }
         let db_y = |db: f32| area.center().y - (db / MAX_DB) * (area.height() / 2.0 - 6.0);
+        let off = FAINT;
         // grid
         for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
             let y = db_y(db);
-            let c = if db == 0.0 { LINE } else { Color32::from_rgb(0x22, 0x26, 0x2D) };
+            let c = if db == 0.0 { LINE } else { theme::EQ_GRID };
             p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(1.0, c));
             let txt = if db > 0.0 { format!("+{db:.0}") } else { format!("{db:.0}") };
-            p.text(pos2(area.right() + 4.0, y), egui::Align2::LEFT_CENTER, txt, FontId::monospace(9.5), DIM);
+            p.text(pos2(area.right() + 4.0, y), egui::Align2::LEFT_CENTER, txt, FontId::monospace(9.5), FAINT);
         }
         let col_w = area.width() / 10.0;
         // live spectrum behind the faders
@@ -1073,8 +1090,8 @@ impl AudioPlayer {
             if lv > 0.01 {
                 let x0 = area.left() + i as f32 * col_w;
                 let r = Rect::from_min_max(pos2(x0 + col_w * 0.18, area.bottom() - area.height() * lv), pos2(x0 + col_w * 0.82, area.bottom()));
-                p.rect_filled(r, 2.0, CYAN.gamma_multiply(0.22));
-                p.line_segment([pos2(r.left(), r.top()), pos2(r.right(), r.top())], Stroke::new(1.5, CYAN.gamma_multiply(0.7)));
+                p.rect_filled(r, 2.0, BLUE.gamma_multiply(0.3));
+                p.line_segment([pos2(r.left(), r.top()), pos2(r.right(), r.top())], Stroke::new(1.5, BLUE_LIGHT.gamma_multiply(0.5)));
             }
         }
         // response curve
@@ -1090,8 +1107,8 @@ impl AudioPlayer {
             let db = curve_db(&gains, preamp, f).clamp(-MAX_DB * 1.4, MAX_DB * 1.4);
             pts.push(pos2(x, db_y(db).clamp(area.top(), area.bottom())));
         }
-        let curve_c = if enabled { YELLOW } else { DIM };
-        p.add(egui::Shape::line(pts, Stroke::new(2.0, curve_c.gamma_multiply(0.75))));
+        let curve_c = if enabled { BLUE_LIGHT } else { off };
+        p.add(egui::Shape::line(pts, Stroke::new(2.0, curve_c.gamma_multiply(0.8))));
 
         // band faders
         let mut changed_any = false;
@@ -1121,15 +1138,15 @@ impl AudioPlayer {
                 changed_any = true;
             }
             let cx = col.center().x;
-            p.line_segment([pos2(cx, area.top() + 4.0), pos2(cx, area.bottom() - 4.0)], Stroke::new(2.0, Color32::from_rgb(0x2E, 0x33, 0x3B)));
+            p.line_segment([pos2(cx, area.top() + 4.0), pos2(cx, area.bottom() - 4.0)], Stroke::new(2.0, theme::EQ_SLOT));
             let (y0, y1) = (db_y(0.0), db_y(g));
-            let fill_c = if !enabled { DIM } else if g >= 0.0 { BLUE_LIGHT } else { MAGENTA };
+            let fill_c = if !enabled { off } else if g >= 0.0 { BLUE_LIGHT } else { BLUE };
             p.line_segment([pos2(cx, y0), pos2(cx, y1)], Stroke::new(3.0, fill_c));
             let hot = resp.hovered() || resp.dragged();
             let knob = Rect::from_center_size(pos2(cx, y1), vec2((col_w * 0.62).min(22.0), if hot { 9.0 } else { 7.0 }));
-            p.rect_filled(knob, 2.0, if enabled { YELLOW } else { DIM });
+            p.rect_filled(knob, 2.0, if enabled { TEXT } else { off });
             if hot {
-                p.rect_stroke(knob, 2.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
+                p.rect_stroke(knob, 2.0, Stroke::new(1.5, BLUE_LIGHT), egui::StrokeKind::Outside);
                 resp.on_hover_text_at_pointer(format!(
                     "{} Hz: {}{:.1} dB\n{}",
                     BAND_LABELS[i],
@@ -1138,7 +1155,7 @@ impl AudioPlayer {
                     t("Ziehen, Mausrad, Doppelklick = 0", "Drag, scroll, double-click = 0")
                 ));
             }
-            p.text(pos2(cx, rect.bottom() - label_h / 2.0), egui::Align2::CENTER_CENTER, BAND_LABELS[i], FontId::monospace(10.0), if hot { YELLOW } else { DIM });
+            p.text(pos2(cx, rect.bottom() - label_h / 2.0), egui::Align2::CENTER_CENTER, BAND_LABELS[i], FontId::monospace(10.0), if hot { TEXT } else { FAINT });
         }
 
         // pre-amp fader
@@ -1165,13 +1182,14 @@ impl AudioPlayer {
                 self.eq.set_preamp(g);
             }
             let cx = pre_area.center().x;
-            p.line_segment([pos2(cx, pre_area.top() + 4.0), pos2(cx, pre_area.bottom() - 4.0)], Stroke::new(2.0, Color32::from_rgb(0x2E, 0x33, 0x3B)));
+            p.line_segment([pos2(cx, pre_area.top() + 4.0), pos2(cx, pre_area.bottom() - 4.0)], Stroke::new(2.0, theme::EQ_SLOT));
             let y1 = db_y(g);
-            p.line_segment([pos2(cx, db_y(0.0)), pos2(cx, y1)], Stroke::new(3.0, if enabled { CYAN } else { DIM }));
+            p.line_segment([pos2(cx, db_y(0.0)), pos2(cx, y1)], Stroke::new(3.0, if enabled { BLUE_LIGHT } else { off }));
             let hot = resp.hovered() || resp.dragged();
             let knob = Rect::from_center_size(pos2(cx, y1), vec2(22.0, if hot { 9.0 } else { 7.0 }));
-            p.rect_filled(knob, 2.0, if enabled { TEXT } else { DIM });
+            p.rect_filled(knob, 2.0, if enabled { TEXT } else { off });
             if hot {
+                p.rect_stroke(knob, 2.0, Stroke::new(1.5, BLUE_LIGHT), egui::StrokeKind::Outside);
                 resp.on_hover_text_at_pointer(format!(
                     "{}: {}{:.1} dB\n{}",
                     t("Vorverstärkung", "Pre-amp"),
@@ -1180,7 +1198,7 @@ impl AudioPlayer {
                     t("Senken, wenn es bei starker Anhebung verzerrt", "Lower it if strong boosts distort")
                 ));
             }
-            p.text(pos2(cx, rect.bottom() - label_h / 2.0), egui::Align2::CENTER_CENTER, "PRE", FontId::monospace(10.0), if hot { YELLOW } else { DIM });
+            p.text(pos2(cx, rect.bottom() - label_h / 2.0), egui::Align2::CENTER_CENTER, "PRE", FontId::monospace(10.0), if hot { TEXT } else { FAINT });
         }
 
         if changed_any {
@@ -1228,14 +1246,23 @@ enum Icon {
     Mute,
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, on: bool, on_color: Color32) -> egui::Response {
+/// A round transport button with a drawn symbol; `on` marks a switched-on mode.
+fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let p = ui.painter();
     let hot = resp.hovered();
-    if hot {
-        p.circle_filled(rect.center(), size / 2.0, Color32::from_rgb(0x2A, 0x2E, 0x36));
+    let down = resp.is_pointer_button_down_on();
+    if down {
+        p.circle_filled(rect.center(), size / 2.0, theme::PRESSED);
+    } else if hot {
+        p.circle_filled(rect.center(), size / 2.0, theme::RAISED);
+    } else if on {
+        p.circle_filled(rect.center(), size / 2.0, theme::SELECT.gamma_multiply(0.6));
     }
-    let c = if on { on_color } else if hot { Color32::WHITE } else { TEXT };
+    if resp.has_focus() {
+        p.circle_stroke(rect.center(), size / 2.0 + 1.5, Stroke::new(1.5, BLUE_LIGHT));
+    }
+    let c = if on { BLUE_LIGHT } else if hot { Color32::WHITE } else { TEXT };
     let s = size / 34.0;
     let cen = rect.center();
     let st = Stroke::new(2.0 * s.max(0.8), c);
@@ -1294,8 +1321,8 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, on: bool, on_color: Col
             p.add(egui::Shape::convex_polygon(body, c, Stroke::NONE));
             let thin = Stroke::new(1.5, c);
             if matches!(icon, Icon::Mute) {
-                p.line_segment([pos2(cen.x + 5.0 * s, cen.y - 3.5 * s), pos2(cen.x + 11.0 * s, cen.y + 3.5 * s)], Stroke::new(1.5, theme::RED));
-                p.line_segment([pos2(cen.x + 5.0 * s, cen.y + 3.5 * s), pos2(cen.x + 11.0 * s, cen.y - 3.5 * s)], Stroke::new(1.5, theme::RED));
+                p.line_segment([pos2(cen.x + 5.0 * s, cen.y - 3.5 * s), pos2(cen.x + 11.0 * s, cen.y + 3.5 * s)], thin);
+                p.line_segment([pos2(cen.x + 5.0 * s, cen.y + 3.5 * s), pos2(cen.x + 11.0 * s, cen.y - 3.5 * s)], thin);
             } else {
                 p.line_segment([pos2(cen.x + 5.0 * s, cen.y - 3.0 * s), pos2(cen.x + 6.5 * s, cen.y)], thin);
                 p.line_segment([pos2(cen.x + 6.5 * s, cen.y), pos2(cen.x + 5.0 * s, cen.y + 3.0 * s)], thin);
@@ -1305,7 +1332,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, on: bool, on_color: Col
         }
     }
     if on {
-        p.circle_filled(pos2(cen.x, rect.bottom() - 1.0), 2.0, on_color);
+        p.circle_filled(pos2(cen.x, rect.bottom() - 1.0), 2.0, BLUE_LIGHT);
     }
     resp
 }
@@ -1313,31 +1340,28 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, on: bool, on_color: Col
 /// Small green play / pause mark for the list row that is playing.
 pub fn state_icon(ui: &mut egui::Ui, playing: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-    let p = ui.painter();
-    let c = rect.center();
-    let col = theme::GREEN;
-    if playing {
-        p.add(egui::Shape::convex_polygon(
-            vec![pos2(c.x - 4.0, c.y - 6.0), pos2(c.x + 6.0, c.y), pos2(c.x - 4.0, c.y + 6.0)],
-            col,
-            Stroke::NONE,
-        ));
-    } else {
-        for dx in [-3.0, 3.0] {
-            p.rect_filled(Rect::from_center_size(c + vec2(dx, 0.0), vec2(3.0, 11.0)), 0.5, col);
-        }
-    }
+    let icon = if playing { theme::Icon::Play } else { theme::Icon::Pause };
+    theme::paint_icon(ui.painter(), rect, icon, theme::GREEN);
     resp
 }
 
+/// The big round play button: blue like every main action.
 fn play_button(ui: &mut egui::Ui, size: f32, playing: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let p = ui.painter();
     let c = rect.center();
-    let fill = if resp.hovered() { theme::YELLOW_SOFT } else { YELLOW };
+    let fill = if resp.is_pointer_button_down_on() {
+        theme::BLUE_PRESSED
+    } else if resp.hovered() {
+        theme::BLUE_HOVER
+    } else {
+        BLUE
+    };
     p.circle_filled(c, size / 2.0, fill);
-    p.circle_stroke(c, size / 2.0 + 2.5, Stroke::new(1.5, BLUE.gamma_multiply(0.8)));
-    let ink = Color32::from_rgb(0x0C, 0x18, 0x36);
+    if resp.has_focus() {
+        p.circle_stroke(c, size / 2.0 + 2.5, Stroke::new(1.5, BLUE_LIGHT));
+    }
+    let ink = Color32::WHITE;
     if playing {
         for dx in [-5.0, 5.0] {
             p.rect_filled(Rect::from_center_size(c + vec2(dx, 0.0), vec2(5.5, 18.0)), 1.0, ink);

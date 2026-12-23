@@ -273,6 +273,15 @@ fn write_id3(path: &Path, edit: &TagEdit) -> Result<(), String> {
             None => tag.remove_genre(),
         }
     }
+    if let Some(y) = edit.year {
+        tag.set_year(y as i32);
+    }
+    if let Some(n) = edit.track {
+        tag.set_track(n);
+    }
+    if let Some(n) = edit.track_total {
+        tag.set_total_tracks(n);
+    }
     tag.write_to_path(path, version).map_err(|e| e.to_string())
 }
 
@@ -283,11 +292,21 @@ pub struct TagEdit {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub genre: Option<String>,
+    /// Year of release; only written when set.
+    pub year: Option<u32>,
+    /// Track number on the album; only written when set.
+    pub track: Option<u32>,
+    pub track_total: Option<u32>,
 }
 
 impl TagEdit {
     pub fn is_empty(&self) -> bool {
-        self.title.is_none() && self.artist.is_none() && self.album.is_none() && self.genre.is_none()
+        self.title.is_none()
+            && self.artist.is_none()
+            && self.album.is_none()
+            && self.genre.is_none()
+            && self.year.is_none()
+            && self.track.is_none()
     }
 }
 
@@ -341,6 +360,15 @@ fn write_tags_lofty(path: &Path, edit: &TagEdit) -> Result<(), String> {
             Some(v) => tag.set_genre(v),
             None => tag.remove_genre(),
         }
+    }
+    if let Some(y) = edit.year {
+        tag.set_date(lofty::tag::items::Timestamp { year: y as u16, ..Default::default() });
+    }
+    if let Some(n) = edit.track {
+        tag.set_track(n);
+    }
+    if let Some(n) = edit.track_total {
+        tag.set_track_total(n);
     }
     tf.save_to_path(path, WriteOptions::default())
         .map_err(|e| e.to_string())
@@ -489,6 +517,7 @@ pub(crate) mod tests {
             artist: Some(a.into()),
             album: Some(al.into()),
             genre: Some(g.into()),
+            ..Default::default()
         }
     }
 

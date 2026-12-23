@@ -3,25 +3,29 @@
 </p>
 
 **Media Donkey** finds the music and video files on your drives, lets you fix their tags,
-play them, move them and clean up duplicates – in a dark look inspired by PowerShell's blue and yellow.
+play them, move them and clean up duplicates. It can also rip audio CDs – in a dark look inspired by PowerShell's blue.
 
-<!-- Screenshot: docs/screenshots/main.png -->
+![Media Donkey library](docs/screenshots/library.png)
 
 ## Features
 
 - **Find media** on whole drives or chosen folders (MP3, FLAC, M4A, OGG, WAV, MP4, MKV, AVI, MOV …), skipping system folders if you like.
 - **Edit tags** – title, artist, album and genre – for one file or many at once. Can read “Artist - Title” from file names.
 - **Filter** by text or by missing tags, to find music with incomplete information.
+- **Look up tags online** from Deezer, Apple Music and MusicBrainz (free, no account). You review every suggestion before it is saved, and can choose to fill empty fields only.
 - **Find duplicates** three ways: byte-for-byte identical files, same title and artist (also in another quality or format), or same file name. Keep the best one automatically.
 - **Move** files into a tidy folder structure, **delete** to the recycle bin or permanently (for NAS drives).
+- **Rip audio CDs** (Windows) to MP3, FLAC or WAV with tags. The CD is recognised via MusicBrainz.
 - **Built-in player** with queue, shuffle, repeat and a 10-band equalizer.
 - German and English, following your system language.
 
-<!-- Screenshots: put them in docs/screenshots/ and show them here, for example
-| Player | Duplicates | Tag filter |
-|---|---|---|
-| ![](docs/screenshots/player.png) | ![](docs/screenshots/duplicates.png) | ![](docs/screenshots/filter.png) |
--->
+| Duplicates | Audio CD |
+|---|---|
+| ![](docs/screenshots/duplicates.png) | ![](docs/screenshots/audio-cd.png) |
+
+## Privacy
+
+Media Donkey only goes online when you ask it to look up tags or a CD. It then sends the artist, title or album (or the CD's disc ID) to Deezer, Apple Music and MusicBrainz. Nothing else leaves your computer.
 
 ## Install
 
@@ -52,6 +56,7 @@ On Linux you also need `libasound2-dev`, `libxkbcommon-dev` and `libwayland-dev`
 media-donkey --scan <folder>   start with a search of this folder
 media-donkey --play <file>     start playing this music file
 media-donkey --lang de|en      force the language
+media-donkey --tab dups|cd     open the duplicates or the audio CD area
 media-donkey --help | --version
 ```
 

@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod cd;
+mod encode;
 mod i18n;
 mod jobs;
 mod model;
+mod online;
 mod player;
 mod theme;
 
@@ -16,6 +19,7 @@ fn main() -> eframe::Result<()> {
     let mut scan: Option<std::path::PathBuf> = None;
     let mut lang: Option<i18n::LangChoice> = None;
     let mut start = app::StartPlayer::default();
+    let mut size = [1360.0f32, 900.0];
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--help" || a == "-h" {
@@ -27,6 +31,7 @@ fn main() -> eframe::Result<()> {
                  --scan <folder>    start with a search of this folder\n  \
                  --play <file>      start playing this music file\n  \
                  --lang <de|en>     force the language\n  \
+                 --tab <dups|cd>    open the duplicates or the audio CD area\n  \
                  -h, --help         show this help\n  \
                  -V, --version      show the version",
                 env!("CARGO_PKG_VERSION")
@@ -51,18 +56,40 @@ fn main() -> eframe::Result<()> {
             start.play = args.next().map(std::path::PathBuf::from);
         } else if a == "--eq-preset" {
             start.eq_preset = args.next().and_then(|v| v.parse().ok());
+        } else if a == "--tab" {
+            // open "dups" or "cd" at the start
+            start.tab = args.next();
+        } else if a == "--demo" {
+            // sample CD and tag suggestions, for checking the look
+            start.demo = true;
         } else if a == "--scan" {
             // start right away with a search of this folder
             scan = args.next().map(std::path::PathBuf::from);
+        } else if a == "--size" {
+            // window size for checks, e.g. 1280x720
+            if let Some((w, h)) = args.next().as_deref().and_then(|v| v.split_once('x')) {
+                if let (Ok(w), Ok(h)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>()) {
+                    size = [w, h];
+                    start.size = Some(size);
+                }
+            }
+        } else if a == "--select" {
+            // select the first rows of the list (for checks)
+            start.select = args.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+        } else if a == "--settings" {
+            start.settings = true;
+        } else if a == "--busy" {
+            // show a running sample task (for checks)
+            start.busy = true;
         }
     }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Media Donkey")
         .with_app_id(APP_ID)
-        .with_inner_size([1360.0, 900.0])
+        .with_inner_size(size)
         .with_min_inner_size([1000.0, 680.0])
-        .with_icon(theme::icon());
+        .with_icon(theme::icon_data());
     if screenshot.is_some() {
         viewport = viewport.with_active(false);
         #[cfg(windows)]

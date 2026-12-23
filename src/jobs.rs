@@ -14,7 +14,7 @@ use rayon::prelude::*;
 
 use crate::i18n::t;
 use crate::model::{self, Kind, MediaFile, TagEdit};
-use crate::tf;
+use crate::{cd, encode, online, tf};
 
 pub enum Msg {
     Status(String),
@@ -26,6 +26,39 @@ pub enum Msg {
     /// Results of removing files; `true` when deleted for good instead of recycled.
     Trashed(Vec<(PathBuf, Result<(), String>)>, bool),
     Dups { groups: Vec<DupGroup>, cancelled: bool },
+    /// Tag suggestions from the internet.
+    Lookup { results: Vec<LookupResult>, cancelled: bool },
+    /// An audio CD was read (and looked up).
+    CdInfo(Result<CdDisc, String>),
+    /// Tracks were ripped from a CD.
+    Ripped { results: Vec<(PathBuf, Result<MediaFile, String>)>, cancelled: bool, warnings: Vec<String> },
+}
+
+pub struct LookupInput {
+    pub path: PathBuf,
+    pub query: online::Query,
+}
+
+pub struct LookupResult {
+    pub path: PathBuf,
+    pub cands: Vec<online::Candidate>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CdDisc {
+    pub drive: char,
+    pub toc: cd::Toc,
+    pub releases: Vec<online::CdRelease>,
+    pub lookup_error: Option<String>,
+}
+
+pub struct RipTrack {
+    pub number: u8,
+    pub lba: u32,
+    pub sectors: u32,
+    pub path: PathBuf,
+    pub tags: TagEdit,
 }
 
 #[derive(Clone, Debug)]
@@ -467,6 +500,174 @@ pub fn find_dups(ctx: &egui::Context, files: Vec<DupInput>, mode: DupMode) -> Jo
             g.paths.sort();
         }
         rp.send(&tx, Msg::Dups { groups, cancelled: cancel.load(Ordering::Relaxed) });
+    })
+}
+
+// ---------------------------------------------------------------- internet tags
+
+pub fn lookup_tags(ctx: &egui::Context, items: Vec<LookupInput>) -> Job {
+    start(t("Tags im Internet suchen", "Looking up tags online"), ctx, move |tx, cancel, rp| {
+        let client = online::Client::new();
+        let total = items.len();
+        rp.send(&tx, Msg::Progress { done: 0, total });
+        // several songs at once; the client keeps each service's speed limit
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<LookupResult>>> = (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..total.min(6) {
+                let (client, tx, rp) = (client.clone(), tx.clone(), rp.clone());
+                let (items, next, done, slots, cancel) = (&items, &next, &done, &slots, &cancel);
+                s.spawn(move || loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(it) = items.get(i) else { break };
+                    rp.send(&tx, Msg::Status(tf!("Suche {}", "Looking up {}", file_name(&it.path))));
+                    let r = match client.find_song(&it.query) {
+                        Ok(cands) => LookupResult { path: it.path.clone(), cands, error: None },
+                        Err(e) => LookupResult { path: it.path.clone(), cands: Vec::new(), error: Some(e) },
+                    };
+                    *slots[i].lock().unwrap() = Some(r);
+                    let d = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    rp.send(&tx, Msg::Progress { done: d, total });
+                });
+            }
+        });
+        let out: Vec<LookupResult> = slots.into_iter().filter_map(|m| m.into_inner().unwrap()).collect();
+        rp.send(&tx, Msg::Lookup { results: out, cancelled: cancel.load(Ordering::Relaxed) });
+    })
+}
+
+// ---------------------------------------------------------------- audio CDs
+
+/// Read the CD's table of contents and look it up on the internet.
+pub fn read_cd(ctx: &egui::Context, drive: char, online_lookup: bool) -> Job {
+    start(t("Audio-CD einlesen", "Reading audio CD"), ctx, move |tx, _cancel, rp| {
+        rp.send(&tx, Msg::Status(tf!("Lese Inhaltsverzeichnis von {}:", "Reading table of contents of {}:", drive)));
+        let toc = match cd::read_toc(drive) {
+            Ok(t) => t,
+            Err(e) => {
+                rp.send(&tx, Msg::CdInfo(Err(e)));
+                return;
+            }
+        };
+        if toc.audio_tracks().is_empty() {
+            rp.send(&tx, Msg::CdInfo(Err(t("Auf dieser CD sind keine Musiktitel (nur Daten).", "This CD has no music tracks (data only).").into())));
+            return;
+        }
+        let (releases, lookup_error) = if online_lookup {
+            rp.send(&tx, Msg::Status(t("Suche die CD bei MusicBrainz …", "Looking the CD up on MusicBrainz …").into()));
+            match online::Client::new().find_cd(&toc) {
+                Ok(r) => (r, None),
+                Err(e) => (Vec::new(), Some(e)),
+            }
+        } else {
+            (Vec::new(), None)
+        };
+        rp.send(&tx, Msg::CdInfo(Ok(CdDisc { drive, toc, releases, lookup_error })));
+    })
+}
+
+/// A free file name: adds " (2)", " (3)" … when the name is taken.
+fn free_path(p: &Path) -> PathBuf {
+    if !p.exists() {
+        return p.to_path_buf();
+    }
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    for n in 2..1000 {
+        let c = p.with_file_name(format!("{stem} ({n}).{ext}"));
+        if !c.exists() {
+            return c;
+        }
+    }
+    p.to_path_buf()
+}
+
+/// Read tracks from the CD, save them in `format` with tags.
+pub fn rip(ctx: &egui::Context, drive: char, tracks: Vec<RipTrack>, format: encode::Format) -> Job {
+    start(t("CD rippen", "Ripping CD"), ctx, move |tx, cancel, rp| {
+        let mut results = Vec::new();
+        let mut warnings = Vec::new();
+        let total_secs: usize = tracks.iter().map(|t| (t.sectors / cd::SECTORS_PER_SEC) as usize).sum::<usize>().max(1);
+        let mut done_secs = 0usize;
+        rp.send(&tx, Msg::Progress { done: 0, total: total_secs });
+        let dev = match cd::Drive::open(drive) {
+            Ok(d) => d,
+            Err(e) => {
+                rp.send(&tx, Msg::Ripped { results: vec![(PathBuf::new(), Err(e))], cancelled: false, warnings });
+                return;
+            }
+        };
+        let n_tracks = tracks.len();
+        'tracks: for (k, tr) in tracks.into_iter().enumerate() {
+            let mut raw = vec![0u8; tr.sectors as usize * cd::SECTOR_BYTES];
+            let mut bad = 0u32;
+            let chunk = 20u32;
+            let mut s = 0u32;
+            while s < tr.sectors {
+                if cancel.load(Ordering::Relaxed) {
+                    break 'tracks;
+                }
+                let n = chunk.min(tr.sectors - s);
+                let off = s as usize * cd::SECTOR_BYTES;
+                let buf = &mut raw[off..off + n as usize * cd::SECTOR_BYTES];
+                if !(0..3).any(|_| dev.read_audio(tr.lba + s, n, buf).is_ok()) {
+                    // go sector by sector; what stays unreadable becomes silence
+                    for j in 0..n {
+                        let o = j as usize * cd::SECTOR_BYTES;
+                        let one = &mut buf[o..o + cd::SECTOR_BYTES];
+                        if !(0..4).any(|_| dev.read_audio(tr.lba + s + j, 1, one).is_ok()) {
+                            one.fill(0);
+                            bad += 1;
+                        }
+                    }
+                }
+                s += n;
+                if bad == s && s >= 150 {
+                    // the first two seconds were all unreadable: the CD can't be read
+                    results.push((
+                        tr.path.clone(),
+                        Err(t("Die CD lässt sich nicht lesen – ist sie eingelegt und sauber?", "The CD can't be read – is it inserted and clean?").into()),
+                    ));
+                    break 'tracks;
+                }
+                if s % (chunk * 15) < chunk || s >= tr.sectors {
+                    let secs = done_secs + (s / cd::SECTORS_PER_SEC) as usize;
+                    let pct = s as u64 * 100 / tr.sectors.max(1) as u64;
+                    rp.send(&tx, Msg::Status(tf!("Titel {} von {} · lese CD {} %", "Track {} of {} · reading CD {} %", k + 1, n_tracks, pct)));
+                    rp.send(&tx, Msg::Progress { done: secs.min(total_secs), total: total_secs });
+                }
+            }
+            if bad > 0 {
+                warnings.push(tf!(
+                    "Titel {}: {} Sektoren nicht lesbar (Kratzer?) – dort ist Stille",
+                    "Track {}: {} sectors unreadable (scratches?) – silence there",
+                    tr.number,
+                    bad
+                ));
+            }
+            rp.send(&tx, Msg::Status(tf!("Titel {} von {} · speichere als {}", "Track {} of {} · saving as {}", k + 1, n_tracks, format.ext().to_uppercase())));
+            let samples = encode::cd_bytes_to_samples(&raw);
+            drop(raw);
+            let path = free_path(&tr.path);
+            let r = path
+                .parent()
+                .map(|d| std::fs::create_dir_all(d).map_err(|e| e.to_string()))
+                .unwrap_or(Ok(()))
+                .and_then(|_| encode::write(&path, &samples, format))
+                .and_then(|_| model::write_tags(&path, &tr.tags))
+                .and_then(|_| model::read_media(&path).ok_or_else(|| t("Datei nach dem Speichern nicht lesbar", "File not readable after saving").into()));
+            if r.is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+            results.push((path, r));
+            done_secs += (tr.sectors / cd::SECTORS_PER_SEC) as usize;
+            rp.send(&tx, Msg::Progress { done: done_secs.min(total_secs), total: total_secs });
+        }
+        rp.send(&tx, Msg::Ripped { results, cancelled: cancel.load(Ordering::Relaxed), warnings });
     })
 }
 
