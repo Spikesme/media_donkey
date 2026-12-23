@@ -1,6 +1,6 @@
 [package]
 name = "media-donkey"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Find, tag, play and tidy up your music and video files – with duplicate finder, online tag lookup and audio CD ripping"
 license = "GPL-3.0-or-later"

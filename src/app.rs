@@ -2647,9 +2647,16 @@ fn reveal_path(p: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", p.display()))
-            .spawn();
+        let shown = p.display().to_string();
+        if shown.contains('"') {
+            if let Some(d) = p.parent() {
+                let _ = std::process::Command::new("explorer").arg(d).spawn();
+            }
+        } else {
+            let _ = std::process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{shown}\""))
+                .spawn();
+        }
     }
     #[cfg(target_os = "macos")]
     {

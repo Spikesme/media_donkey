@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "media-donkey"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "blake3",
  "eframe",
