@@ -2,6 +2,7 @@
   <img src="assets/logo.png" alt="Media Donkey" width="480">
 </p>
 [![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/media-donkey/)
+
 **Media Donkey** finds the music and video files on your drives, lets you fix their tags,
 play them, move them and clean up duplicates. It can also rip audio CDs – in a dark look inspired by PowerShell's blue.
 
