@@ -6,7 +6,8 @@
 [![Release](https://github.com/Spikesme/media_donkey/actions/workflows/release.yml/badge.svg)](https://github.com/Spikesme/media_donkey/actions/workflows/release.yml)
 
 **Media Donkey** finds the music and video files on your drives, lets you fix their tags,
-play them, move them and clean up duplicates. It can also rip audio CDs – in a dark look inspired by PowerShell's blue.
+play them, move them and clean up duplicates. It can also rip audio CDs and play web radio – thousands of stations
+to search, filter by genre and keep as favourites – all in a dark look inspired by PowerShell's blue.
 
 ![Media Donkey library](docs/screenshots/library.png)
 
