@@ -423,6 +423,14 @@ pub struct TrackInfo {
     pub duration: Option<Duration>,
 }
 
+/// A radio station that is playing (instead of a file).
+pub struct LiveInfo {
+    pub station: crate::radio::Station,
+    pub handle: crate::radio::StreamHandle,
+    /// Format as the server reports it, e.g. "MP3".
+    pub codec: String,
+}
+
 /// What the player asks the app to do.
 pub enum Cmd {
     /// Play/pause; with nothing loaded the app picks something to play.
@@ -451,6 +459,10 @@ pub struct AudioPlayer {
     seek_drag: Option<f32>,
     /// Picture shown as the cover (the logo's donkey).
     pub cover: Option<egui::TextureHandle>,
+    /// The radio station playing or last played; `track` is None then.
+    pub live: Option<LiveInfo>,
+    /// Name of the station the app is connecting to.
+    pub connecting: Option<String>,
 }
 
 impl AudioPlayer {
@@ -482,6 +494,8 @@ impl AudioPlayer {
             shown_peak: [0.0; 2],
             seek_drag: None,
             cover: None,
+            live: None,
+            connecting: None,
         }
     }
 
@@ -546,6 +560,9 @@ impl AudioPlayer {
             }
         }
         let src = EqSource::new(dec, self.eq.clone());
+        self.close_live();
+        self.live = None;
+        self.connecting = None;
         let p = self.player.as_ref().expect("player ready");
         p.clear();
         p.append(src);
@@ -555,6 +572,40 @@ impl AudioPlayer {
         self.track = Some(info);
         self.stopped = false;
         Ok(())
+    }
+
+    /// Start playing a connected radio station.
+    pub fn load_live(&mut self, conn: crate::radio::Connected, station: crate::radio::Station) -> Result<(), String> {
+        self.error = None;
+        self.connecting = None;
+        if let Err(e) = self.ensure_output() {
+            conn.handle.close();
+            return Err(e);
+        }
+        self.close_live();
+        let src = EqSource::new(conn.decoder, self.eq.clone());
+        let p = self.player.as_ref().expect("player ready");
+        p.clear();
+        p.append(src);
+        p.play();
+        self.apply_volume();
+        self.eq.clear_levels();
+        self.track = None;
+        self.live = Some(LiveInfo { station, handle: conn.handle, codec: conn.codec });
+        self.stopped = false;
+        Ok(())
+    }
+
+    /// True when a radio station is loaded (playing or stopped).
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    /// Stop the download of the radio station, if one runs.
+    fn close_live(&self) {
+        if let Some(l) = &self.live {
+            l.handle.close();
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -574,6 +625,11 @@ impl AudioPlayer {
         if self.stopped {
             return false;
         }
+        if self.live.is_some() {
+            // a live stream can't wait: pause means stop, play connects again
+            self.stop();
+            return true;
+        }
         if let Some(p) = &self.player {
             if p.is_paused() {
                 p.play();
@@ -585,6 +641,9 @@ impl AudioPlayer {
     }
 
     pub fn stop(&mut self) {
+        self.close_live();
+        // also cancels a station that is still connecting (the app checks this)
+        self.connecting = None;
         if let Some(p) = &self.player {
             p.clear();
         }
@@ -596,6 +655,7 @@ impl AudioPlayer {
     pub fn unload(&mut self) {
         self.stop();
         self.track = None;
+        self.live = None;
     }
 
     pub fn position(&self) -> Duration {
@@ -617,6 +677,17 @@ impl AudioPlayer {
 
     /// True once when the track has played to its end.
     pub fn finished(&mut self) -> bool {
+        if !self.stopped {
+            if let Some(l) = &self.live {
+                // a radio stream only ends when the connection breaks
+                if self.player.as_ref().is_some_and(|p| p.empty()) {
+                    let why = l.handle.error().unwrap_or_else(|| t("Der Sender hat die Verbindung beendet", "The station closed the connection").into());
+                    self.stop();
+                    self.error = Some(why);
+                }
+                return false;
+            }
+        }
         if self.stopped || self.track.is_none() {
             return false;
         }
@@ -804,57 +875,93 @@ impl AudioPlayer {
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width());
             ui.add_space(theme::SP4);
-            let (state, c) = if self.is_playing() {
+            let loaded = self.track.is_some() || self.live.is_some();
+            let (state, c) = if self.connecting.is_some() {
+                (t("●  VERBINDE …", "●  CONNECTING …"), theme::YELLOW)
+            } else if self.is_playing() && self.live.is_some() {
+                (t("●  LIVE-RADIO", "●  LIVE RADIO"), theme::GREEN)
+            } else if self.is_playing() {
                 (t("●  JETZT LÄUFT", "●  NOW PLAYING"), theme::GREEN)
-            } else if self.track.is_some() && !self.stopped {
+            } else if loaded && !self.stopped {
                 (t("●  PAUSIERT", "●  PAUSED"), MUTED)
-            } else if self.track.is_some() {
+            } else if loaded {
                 (t("●  GESTOPPT", "●  STOPPED"), FAINT)
             } else {
                 ("●  PLAYER", FAINT)
             };
             ui.label(RichText::new(state).font(theme::bold_font(11.0)).color(c));
             ui.add_space(2.0);
-            match &self.track {
-                Some(tr) => {
-                    let title = if tr.title.is_empty() {
-                        tr.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
-                    } else {
-                        tr.title.clone()
-                    };
-                    let r = ui
-                        .add(egui::Label::new(RichText::new(title).font(theme::bold_font(17.0)).color(TEXT)).truncate().sense(Sense::click()))
-                        .on_hover_text(t("In der Liste zeigen", "Show in the list"));
-                    if r.clicked() {
-                        cmds.push(Cmd::ShowInList);
-                    }
-                    let artist = if tr.artist.is_empty() { t("Unbekannter Interpret", "Unknown artist").to_string() } else { tr.artist.clone() };
-                    ui.add(egui::Label::new(RichText::new(artist).size(14.0).color(TEXT)).truncate());
-                    if !tr.album.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&tr.album).size(13.0).color(MUTED)).truncate());
-                    }
-                    let mut tech = tr.ext.to_uppercase();
-                    if let Some(b) = tr.bitrate {
-                        tech.push_str(&format!(" · {b} kbit/s"));
-                    }
-                    if !self.queue.is_empty() {
-                        tech.push_str(&tf!(" · Titel {} / {}", " · track {} / {}", self.queue_pos + 1, self.queue.len()));
-                    }
-                    ui.add(egui::Label::new(RichText::new(tech).monospace().size(11.5).color(FAINT)).truncate());
+            if let Some(name) = &self.connecting {
+                ui.add(egui::Label::new(RichText::new(name).font(theme::bold_font(17.0)).color(TEXT)).truncate());
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(BLUE_LIGHT));
+                    ui.label(RichText::new(t("Sender wird verbunden", "Connecting to the station")).size(13.0).color(MUTED));
+                });
+            } else if let Some(l) = &self.live {
+                let r = ui
+                    .add(egui::Label::new(RichText::new(&l.station.name).font(theme::bold_font(17.0)).color(TEXT)).truncate().sense(Sense::click()))
+                    .on_hover_text(t("In der Senderliste zeigen", "Show in the station list"));
+                if r.clicked() {
+                    cmds.push(Cmd::ShowInList);
                 }
-                None => {
-                    ui.label(RichText::new(t("Nichts in Wiedergabe", "Nothing playing")).font(theme::bold_font(17.0)).color(TEXT));
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(t(
-                                "Doppelklick auf einen Song in der Liste – oder den blauen Knopf bzw. die Leertaste drücken, um die Auswahl abzuspielen.",
-                                "Double-click a song in the list – or press the blue button or the space bar to play the selection.",
-                            ))
-                            .size(12.5)
-                            .color(MUTED),
-                        )
-                        .wrap(),
-                    );
+                let song = l.handle.title();
+                if !song.is_empty() && !self.stopped {
+                    ui.add(egui::Label::new(RichText::new(song).size(14.0).color(TEXT)).truncate());
+                }
+                let genres = l.station.genres();
+                if !genres.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(genres).size(13.0).color(MUTED)).truncate());
+                }
+                let mut tech = format!("RADIO · {}", l.codec);
+                if l.station.bitrate > 0 {
+                    tech.push_str(&format!(" · {} kbit/s", l.station.bitrate));
+                }
+                if !l.station.countrycode.is_empty() {
+                    tech.push_str(&format!(" · {}", l.station.countrycode));
+                }
+                ui.add(egui::Label::new(RichText::new(tech).monospace().size(11.5).color(FAINT)).truncate());
+            } else {
+                match &self.track {
+                    Some(tr) => {
+                        let title = if tr.title.is_empty() {
+                            tr.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+                        } else {
+                            tr.title.clone()
+                        };
+                        let r = ui
+                            .add(egui::Label::new(RichText::new(title).font(theme::bold_font(17.0)).color(TEXT)).truncate().sense(Sense::click()))
+                            .on_hover_text(t("In der Liste zeigen", "Show in the list"));
+                        if r.clicked() {
+                            cmds.push(Cmd::ShowInList);
+                        }
+                        let artist = if tr.artist.is_empty() { t("Unbekannter Interpret", "Unknown artist").to_string() } else { tr.artist.clone() };
+                        ui.add(egui::Label::new(RichText::new(artist).size(14.0).color(TEXT)).truncate());
+                        if !tr.album.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(&tr.album).size(13.0).color(MUTED)).truncate());
+                        }
+                        let mut tech = tr.ext.to_uppercase();
+                        if let Some(b) = tr.bitrate {
+                            tech.push_str(&format!(" · {b} kbit/s"));
+                        }
+                        if !self.queue.is_empty() {
+                            tech.push_str(&tf!(" · Titel {} / {}", " · track {} / {}", self.queue_pos + 1, self.queue.len()));
+                        }
+                        ui.add(egui::Label::new(RichText::new(tech).monospace().size(11.5).color(FAINT)).truncate());
+                    }
+                    None => {
+                        ui.label(RichText::new(t("Nichts in Wiedergabe", "Nothing playing")).font(theme::bold_font(17.0)).color(TEXT));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(t(
+                                    "Doppelklick auf einen Song in der Liste – oder den blauen Knopf bzw. die Leertaste drücken, um die Auswahl abzuspielen.",
+                                    "Double-click a song in the list – or press the blue button or the space bar to play the selection.",
+                                ))
+                                .size(12.5)
+                                .color(MUTED),
+                            )
+                            .wrap(),
+                        );
+                    }
                 }
             }
             if let Some(e) = &self.error {
@@ -970,7 +1077,12 @@ impl AudioPlayer {
             }
             ui.add_sized(
                 [48.0, 18.0],
-                egui::Label::new(RichText::new(dur.map(fmt_time).unwrap_or_else(|| "–:––".into())).monospace().size(12.5).color(MUTED)),
+                egui::Label::new(
+                    RichText::new(if self.live.is_some() { "LIVE".into() } else { dur.map(fmt_time).unwrap_or_else(|| "–:––".into()) })
+                        .monospace()
+                        .size(12.5)
+                        .color(MUTED),
+                ),
             );
         });
         ui.add_space(theme::SP4);

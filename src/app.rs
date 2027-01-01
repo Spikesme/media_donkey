@@ -19,6 +19,7 @@ use crate::tf;
 
 mod cd_view;
 mod lookup_view;
+mod radio_view;
 
 const SETTINGS_KEY: &str = "medien-manager-settings";
 
@@ -27,7 +28,7 @@ const SETTINGS_KEY: &str = "medien-manager-settings";
 pub struct StartPlayer {
     pub play: Option<PathBuf>,
     pub eq_preset: Option<usize>,
-    /// Open this area at the start: "dups" or "cd".
+    /// Open this area at the start: "radio", "dups" or "cd".
     pub tab: Option<String>,
     /// Fill the CD area and the tag review with sample data (for checks).
     pub demo: bool,
@@ -58,6 +59,7 @@ struct Settings {
     rip_eject: bool,
     lang: LangChoice,
     player: PlayerSettings,
+    radio: crate::radio::RadioSettings,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             rip_eject: false,
             lang: LangChoice::Auto,
             player: PlayerSettings::default(),
+            radio: crate::radio::RadioSettings::default(),
         }
     }
 }
@@ -84,6 +87,7 @@ impl Default for Settings {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Library,
+    Radio,
     Duplicates,
     Cd,
 }
@@ -256,6 +260,7 @@ pub struct App {
     logo: Option<theme::Logo>,
     cd: cd_view::CdState,
     lookup: Option<lookup_view::Review>,
+    radio: radio_view::RadioState,
     /// The running task is only a sample for a picture.
     demo_busy: bool,
     start_size: Option<[f32; 2]>,
@@ -321,6 +326,7 @@ impl App {
             logo,
             cd: cd_view::CdState::default(),
             lookup: None,
+            radio: radio_view::RadioState::new(&cc.egui_ctx),
             demo_busy: false,
             start_size: None,
         };
@@ -339,14 +345,21 @@ impl App {
             app.player.apply_preset(i);
         }
         if let Some(file) = start.play {
-            let file = std::fs::canonicalize(&file).map(strip_unc).unwrap_or(file);
             if app.shot.is_some() {
                 // picture runs stay silent
                 app.player.settings.muted = true;
             }
-            app.play_list(vec![file], 0);
+            let text = file.to_string_lossy().to_string();
+            if text.starts_with("http://") || text.starts_with("https://") {
+                // a radio stream address
+                app.radio_play(crate::radio::Station { name: text.clone(), url: text, ..Default::default() });
+            } else {
+                let file = std::fs::canonicalize(&file).map(strip_unc).unwrap_or(file);
+                app.play_list(vec![file], 0);
+            }
         }
         match start.tab.as_deref() {
+            Some("radio") => app.tab = Tab::Radio,
             Some("dups") => app.tab = Tab::Duplicates,
             Some("cd") => app.tab = Tab::Cd,
             _ => {}
@@ -640,6 +653,8 @@ impl App {
     }
 
     fn play_queue_pos(&mut self, pos: usize, auto: bool) {
+        // a station still connecting must not take over from the track asked for
+        self.radio_cancel();
         // try a few following tracks if one can't be played
         let mut pos = pos;
         for _ in 0..self.player.queue.len().clamp(1, 25) {
@@ -667,7 +682,17 @@ impl App {
     fn player_cmd(&mut self, cmd: player::Cmd) {
         match cmd {
             player::Cmd::PlayPause => {
+                if self.player.connecting.is_some() {
+                    // pressed while a station connects: cancel it
+                    self.player.stop();
+                    return;
+                }
                 if self.player.toggle() {
+                    return;
+                }
+                if let Some(station) = self.player.live.as_ref().map(|l| l.station.clone()) {
+                    // a stopped station: connect again
+                    self.radio_play(station);
                     return;
                 }
                 if self.player.has_track() && !self.player.queue.is_empty() {
@@ -689,6 +714,9 @@ impl App {
                     self.log(Level::Warn, t("Keine abspielbare Musik in der Liste. Starte zuerst eine Suche.", "No playable music in the list. Run a search first.").into());
                 }
             }
+            // with a station loaded, next / back switch stations
+            player::Cmd::Next if self.player.is_live() || self.player.connecting.is_some() => self.radio_step(1),
+            player::Cmd::Prev if self.player.is_live() || self.player.connecting.is_some() => self.radio_step(-1),
             player::Cmd::Next => {
                 if let Some(n) = self.player.next_pos(false) {
                     self.play_queue_pos(n, false);
@@ -707,6 +735,7 @@ impl App {
                     }
                 }
             },
+            player::Cmd::ShowInList if self.player.is_live() => self.radio_show_current(),
             player::Cmd::ShowInList => {
                 let Some(path) = self.player.track.as_ref().map(|t| t.path.clone()) else { return };
                 self.tab = Tab::Library;
@@ -1141,7 +1170,7 @@ impl App {
             });
     }
 
-    /// The Library / Duplicates / CD tabs, below the player; they close the header area.
+    /// The Library / Web radio / Duplicates / CD tabs, below the player; they close the header area.
     fn tab_bar(&mut self, ui: &mut egui::Ui) {
         let resp = egui::Panel::top("tabs")
             .frame(egui::Frame::new().fill(theme::HEADER).inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 8 }))
@@ -1157,7 +1186,8 @@ impl App {
                         t("Duplikate", "Duplicates").to_string()
                     };
                     let cd = t("Audio-CD", "Audio CD").to_string();
-                    for (tab, text, icon) in [(Tab::Library, lib, Icon::Music), (Tab::Duplicates, dup, Icon::Dups), (Tab::Cd, cd, Icon::Cd)] {
+                    let radio = t("Webradio", "Web radio").to_string();
+                    for (tab, text, icon) in [(Tab::Library, lib, Icon::Music), (Tab::Radio, radio, Icon::Radio), (Tab::Duplicates, dup, Icon::Dups), (Tab::Cd, cd, Icon::Cd)] {
                         let b = Btn::new(BtnKind::Tab, text).icon(icon).selected(self.tab == tab).height(34.0);
                         if ui.add(b).clicked() {
                             self.tab = tab;
@@ -2482,9 +2512,10 @@ impl App {
     }
 
     fn screenshot_step(&mut self, ctx: &egui::Context) {
+        let radio_busy = self.radio_busy();
         let Some(shot) = self.shot.as_mut() else { return };
         ctx.request_repaint();
-        let ready = self.job.is_none() || self.demo_busy || self.frame >= 900;
+        let ready = ((self.job.is_none() || self.demo_busy) && !radio_busy) || self.frame >= 900;
         if self.frame >= 120 && ready && !shot.requested {
             shot.requested = true;
             let slot = shot.image.clone();
@@ -2534,6 +2565,7 @@ impl eframe::App for App {
             self.start_size = None;
         }
         self.poll_job();
+        self.radio_poll();
         if self.view_dirty && (self.job.is_none() || self.view_time.elapsed().as_millis() > 400) {
             self.rebuild_view();
         }
@@ -2546,7 +2578,10 @@ impl eframe::App for App {
         self.player_panel(ui);
         self.tab_bar(ui);
         self.status_bar(ui);
-        self.sources_panel(ui);
+        if self.tab != Tab::Radio {
+            // drives and folders don't matter for the radio
+            self.sources_panel(ui);
+        }
         if self.tab == Tab::Library {
             self.details_panel(ui);
         }
@@ -2554,6 +2589,7 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(12)))
             .show(ui, |ui| match self.tab {
                 Tab::Library => self.library(ui),
+                Tab::Radio => self.radio_view(ui),
                 Tab::Duplicates => self.duplicates(ui),
                 Tab::Cd => self.cd_view(ui),
             });

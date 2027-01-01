@@ -8,6 +8,7 @@ mod jobs;
 mod model;
 mod online;
 mod player;
+mod radio;
 mod theme;
 
 use eframe::egui;
@@ -29,9 +30,9 @@ fn main() -> eframe::Result<()> {
                  Usage: media-donkey [options]\n\n\
                  Options:\n  \
                  --scan <folder>    start with a search of this folder\n  \
-                 --play <file>      start playing this music file\n  \
+                 --play <file|url>  start playing this music file or radio stream\n  \
                  --lang <de|en>     force the language\n  \
-                 --tab <dups|cd>    open the duplicates or the audio CD area\n  \
+                 --tab <radio|dups|cd>  open the web radio, duplicates or audio CD area\n  \
                  -h, --help         show this help\n  \
                  -V, --version      show the version",
                 env!("CARGO_PKG_VERSION")
@@ -57,7 +58,7 @@ fn main() -> eframe::Result<()> {
         } else if a == "--eq-preset" {
             start.eq_preset = args.next().and_then(|v| v.parse().ok());
         } else if a == "--tab" {
-            // open "dups" or "cd" at the start
+            // open "radio", "dups" or "cd" at the start
             start.tab = args.next();
         } else if a == "--demo" {
             // sample CD and tag suggestions, for checking the look

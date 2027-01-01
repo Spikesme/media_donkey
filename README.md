@@ -20,6 +20,7 @@ play them, move them and clean up duplicates. It can also rip audio CDs – in a
 - **Move** files into a tidy folder structure, **delete** to the recycle bin or permanently (for NAS drives).
 - **Rip audio CDs** (Windows) to MP3, FLAC or WAV with tags. The CD is recognised via MusicBrainz.
 - **Built-in player** with queue, shuffle, repeat and a 10-band equalizer.
+- **Web radio** – search thousands of stations from the free [Radio Browser](https://www.radio-browser.info) directory, filter by genre, country and format, keep favourites and listen in the built-in player (MP3, AAC and OGG streams), with the current song shown when the station sends it.
 - German and English, following your system language.
 
 | Duplicates | Audio CD |
@@ -28,7 +29,11 @@ play them, move them and clean up duplicates. It can also rip audio CDs – in a
 
 ## Privacy
 
-Media Donkey only goes online when you ask it to look up tags or a CD. It then sends the artist, title or album (or the CD's disc ID) to Deezer, Apple Music and MusicBrainz. Nothing else leaves your computer.
+Media Donkey only goes online when you ask it to look up tags or a CD, or when you use the web radio. For tags and CDs it sends the artist, title or album (or the CD's disc ID) to Deezer, Apple Music and MusicBrainz.
+
+The web radio asks the [Radio Browser](https://www.radio-browser.info) directory for stations, genres and countries when you open the *Web radio* tab or search there, and sends your search words and filters. When you play a station, the app connects to that station's own server, and tells Radio Browser which station was played (Radio Browser asks apps to do this for its popularity list; no personal data is sent). Favourites are stored only on your computer.
+
+Nothing else leaves your computer.
 
 ## Install
 
@@ -57,9 +62,9 @@ On Linux you also need `libasound2-dev`, `libxkbcommon-dev` and `libwayland-dev`
 
 ```
 media-donkey --scan <folder>   start with a search of this folder
-media-donkey --play <file>     start playing this music file
+media-donkey --play <file|url> start playing this music file or radio stream
 media-donkey --lang de|en      force the language
-media-donkey --tab dups|cd     open the duplicates or the audio CD area
+media-donkey --tab radio|dups|cd   open the web radio, duplicates or audio CD area
 media-donkey --help | --version
 ```
 

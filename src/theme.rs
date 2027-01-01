@@ -390,6 +390,9 @@ pub enum Icon {
     Info,
     Error,
     Log,
+    Radio,
+    Star,
+    StarFull,
 }
 
 /// Draw an icon into `rect` (designed for 16×16, scales with the rect).
@@ -550,6 +553,36 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             for y in [-5.0, -1.5, 2.0, 5.5] {
                 line(vec![at(-6.5, y), at(-5.0, y)]);
                 line(vec![at(-2.5, y), at(6.5, y)]);
+            }
+        }
+        Icon::Radio => {
+            // a mast sending waves to both sides
+            p.circle_filled(at(0.0, -1.0), 1.8 * s, color);
+            line(vec![at(0.0, 1.0), at(0.0, 7.0)]);
+            line(arc(0.0, -1.0, 4.2, -PI * 0.25, PI * 0.25));
+            line(arc(0.0, -1.0, 4.2, PI * 0.75, PI * 1.25));
+            line(arc(0.0, -1.0, 7.2, -PI * 0.22, PI * 0.22));
+            line(arc(0.0, -1.0, 7.2, PI * 0.78, PI * 1.22));
+        }
+        Icon::Star | Icon::StarFull => {
+            let pts: Vec<Pos2> = (0..10)
+                .map(|k| {
+                    let a = -PI / 2.0 + k as f32 * PI / 5.0;
+                    let r = if k % 2 == 0 { 7.2 } else { 3.0 };
+                    at(r * a.cos(), 0.6 + r * a.sin())
+                })
+                .collect();
+            if icon == Icon::StarFull {
+                // a star is not convex: fill the middle, then the five points
+                p.add(egui::Shape::convex_polygon(pts.iter().skip(1).step_by(2).copied().collect(), color, Stroke::NONE));
+                for k in 0..5 {
+                    let tip = pts[2 * k];
+                    let l = pts[(2 * k + 9) % 10];
+                    let r = pts[2 * k + 1];
+                    p.add(egui::Shape::convex_polygon(vec![l, tip, r], color, Stroke::NONE));
+                }
+            } else {
+                closed(pts);
             }
         }
     }
